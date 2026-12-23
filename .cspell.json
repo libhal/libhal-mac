@@ -1,10 +1,11 @@
 {
-  "version": "0.2",
-  "language": "en",
-  "words": [
-    "Khalil",
-    "Estell",
-    "libhal",
-    "doxygenclass"
-  ]
+    "version": "0.2",
+    "language": "en",
+    "words": [
+        "cppm",
+        "doxygenclass",
+        "Estell",
+        "Khalil",
+        "libhal"
+    ]
 }
