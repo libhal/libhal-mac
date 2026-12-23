@@ -67,7 +67,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4.1.1
-      - run: pipx install conan>=2.18.0
+      - run: pipx install "conan>=2.22.0"
       - run: conan --version
       - run: conan config install https://github.com/libhal/conan-config2.git
       - run: conan hal setup
