@@ -16,6 +16,8 @@ module;
 
 #include <cerrno>
 
+// For IOSSIOSPEED, Apple's own request for setting a baud rate. The standard
+// way, in <termios.h>, only takes a fixed list of rates that ends at 230,400.
 #include <IOKit/serial/ioss.h>
 #include <fcntl.h>
 #include <sys/ioctl.h>
@@ -51,9 +53,14 @@ receiver::receiver(int p_descriptor, std::span<hal::byte> p_buffer)
   : m_descriptor(p_descriptor)
   , m_buffer(p_buffer)
 {
-  if (::pipe(m_stop.data()) != 0) {
+  // A pipe is two connected files: bytes written to the second come out of the
+  // first. The destructor uses it to wake the thread and stop it.
+  std::array<int, 2> ends{};
+  if (::pipe(ends.data()) != 0) {
     throw hal::io_error(this);
   }
+  m_stop_output = ends[0];
+  m_stop_input = ends[1];
 }
 
 receiver::~receiver()
@@ -61,11 +68,11 @@ receiver::~receiver()
   if (m_thread.joinable()) {
     char const anything = 0;
     // This can't fail: the pipe is empty, and both of its ends are open
-    static_cast<void>(::write(m_stop[1], &anything, sizeof(anything)));
+    std::ignore = ::write(m_stop_input, &anything, sizeof(anything));
     m_thread.join();
   }
-  ::close(m_stop[0]);
-  ::close(m_stop[1]);
+  ::close(m_stop_output);
+  ::close(m_stop_input);
 }
 
 void receiver::start()
@@ -88,23 +95,34 @@ hal::usize receiver::count() const
 void receiver::run()
 {
   while (true) {
+    // Sleep until the port has data or the destructor writes to the pipe.
+    //
+    // An fd_set is a set of open files. FD_ZERO empties it and FD_SET adds a
+    // file. select() sleeps until a file in the set has data to read, then
+    // removes the files that don't, so FD_ISSET tells which one woke it. That
+    // changes the set, so it's made again for each wait.
+    //
+    // poll() does the same with less setup, but not for devices on macOS.
     fd_set readable;
     FD_ZERO(&readable);
     FD_SET(m_descriptor, &readable);
-    FD_SET(m_stop[0], &readable);
-    // Not poll(), which doesn't support devices on macOS
-    auto const ready = ::select(std::max(m_descriptor, m_stop[0]) + 1,
+    FD_SET(m_stop_output, &readable);
+    // The first parameter is one more than the highest descriptor in the set.
+    // The rest are files to wait on for writing and for errors, and a time
+    // limit, none of which are needed here.
+    auto const ready = ::select(std::max(m_descriptor, m_stop_output) + 1,
                                 &readable,
                                 nullptr,
                                 nullptr,
                                 nullptr);
     if (ready < 0) {
+      // EINTR: a signal for this program ended the wait early
       if (errno == EINTR) {
         continue;
       }
       return;
     }
-    if (FD_ISSET(m_stop[0], &readable)) {
+    if (FD_ISSET(m_stop_output, &readable)) {
       return;
     }
 
@@ -124,15 +142,18 @@ void receiver::run()
 
 namespace {
 /// Open a port for a serial object, or throw if that isn't possible
-int open_port(std::string const& p_path, void const* p_instance)
+int open_port(std::string_view p_path, void const* p_instance)
 {
+  // open() needs a null character after the path, which a string_view may not
+  // have
+  std::string const path(p_path);
   // - O_NOCTTY: don't let the port become this program's terminal, whose
   //   control characters could stop the program.
   // - O_NONBLOCK: don't wait for the device to turn on its carrier detect
   //   signal. It also keeps read() and write() from waiting, which select()
   //   does instead, with a time limit.
   auto const descriptor =
-    ::open(p_path.c_str(), O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
+    ::open(path.c_str(), O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
   if (descriptor < 0) {
     switch (errno) {
       case ENOENT:
@@ -153,7 +174,7 @@ int open_port(std::string const& p_path, void const* p_instance)
 }
 }  // namespace
 
-serial::serial(std::string const& p_path,
+serial::serial(std::string_view p_path,
                std::span<hal::byte> p_receive_buffer,
                settings const& p_settings)
   : m_port(open_port(p_path, this))
@@ -228,10 +249,15 @@ void serial::driver_configure(settings const& p_settings)
       throw hal::operation_not_supported(this);
   }
 
-  // tcsetattr() only takes the standard baud rates, up to 230,400. IOSSIOSPEED
-  // takes any rate, but the next tcsetattr() undoes it. So set the rate first,
-  // which changes nothing if the adapter doesn't support it, and again after
-  // the format is set.
+  // Let data that's already written go out at the old settings
+  if (::tcdrain(m_port.descriptor()) != 0) {
+    throw_errno();
+  }
+
+  // tcsetattr() sets the format, but also a baud rate, and only takes standard
+  // ones. IOSSIOSPEED takes any rate, but the next tcsetattr() undoes it. So
+  // set the rate first, which changes nothing if the adapter's driver refuses
+  // it, and again after the format is set.
   auto const set_baud_rate = [this, &p_settings]() {
     auto baud_rate = static_cast<speed_t>(
       p_settings.baud_rate.numerical_value_in(mp_units::si::hertz));
@@ -242,8 +268,10 @@ void serial::driver_configure(settings const& p_settings)
     }
   };
   set_baud_rate();
-  // TCSADRAIN: let data that's already written go out at the old settings
-  if (::tcsetattr(m_port.descriptor(), TCSADRAIN, &format) != 0) {
+  // Any standard rate works here. The one from tcgetattr() isn't always
+  // standard: it's the rate that the last IOSSIOSPEED set.
+  ::cfsetspeed(&format, B9600);
+  if (::tcsetattr(m_port.descriptor(), TCSANOW, &format) != 0) {
     throw_errno();
   }
   set_baud_rate();
@@ -263,7 +291,9 @@ void serial::driver_write(mem::scatter_span<hal::byte const> p_data)
         throw_errno();
       }
 
-      // macOS's own buffer is full, so wait for space in it
+      // macOS's own buffer is full, so wait for space in it. This is the same
+      // wait as in receiver::run(), but for a file that's ready to be written,
+      // and with a time limit. select() returns 0 when the time is up.
       fd_set writable;
       FD_ZERO(&writable);
       FD_SET(port, &writable);
@@ -287,6 +317,7 @@ hal::usize serial::driver_receive_count()
 
 void serial::signal(int p_signal, bool p_on)
 {
+  // TIOCMBIS turns signals on, and TIOCMBIC turns them off
   if (::ioctl(m_port.descriptor(), p_on ? TIOCMBIS : TIOCMBIC, &p_signal) !=
       0) {
     throw_errno();
@@ -295,6 +326,7 @@ void serial::signal(int p_signal, bool p_on)
 
 bool serial::signal(int p_signal)
 {
+  // TIOCMGET gets the state of every signal, one bit each
   int signals = 0;
   if (::ioctl(m_port.descriptor(), TIOCMGET, &signals) != 0) {
     throw_errno();

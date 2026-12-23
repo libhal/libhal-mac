@@ -71,9 +71,11 @@ private:
   void run();
 
   int m_descriptor;
-  /// A pipe that wakes the thread to stop it: the end it waits on, then the
-  /// end that the destructor writes to
-  std::array<int, 2> m_stop{};
+  /// The thread sleeps until a file it watches has data, so only a file can
+  /// wake it. To stop it, the destructor writes a byte to `m_stop_input`, which
+  /// comes out of `m_stop_output`, a file that the thread watches.
+  int m_stop_output = -1;
+  int m_stop_input = -1;
   std::span<hal::byte> m_buffer;
   std::atomic<hal::usize> m_count = 0;
   std::thread m_thread;
@@ -95,12 +97,18 @@ private:
  * hal::write(port, "Hello\n"sv);
  * ```
  *
- * `ls /dev/cu.*` lists the ports. Each one also has a `/dev/tty.*` name, but
- * use the `/dev/cu.*` one.
+ * `ls /dev/cu.*` lists the ports. Each one also has a `/dev/tty.*` name, which
+ * is for answering calls from a modem: most programs that open it wait for a
+ * carrier signal, which USB-to-serial adapters rarely have.
  *
  * A background thread copies received data into the receive buffer, so nothing
  * is lost while the application does something else, until the buffer wraps
  * and overwrites data that wasn't read.
+ *
+ * Any baud rate works, not only the standard ones, as long as the adapter
+ * supports it. Check the adapter's datasheet: some adapters' drivers, such as
+ * the CH343's, accept every rate, so a rate that the adapter can't make doesn't
+ * always throw an exception.
  *
  * macOS turns on a port's DTR and RTS signals when it opens the port, and this
  * driver can't prevent that. Many boards wire them to their chip's reset and
@@ -134,11 +142,10 @@ public:
    * open
    * @throws hal::operation_not_permitted - if this program isn't allowed to
    * open the port
-   * @throws hal::operation_not_supported - if the port doesn't support the
-   * settings
+   * @throws hal::operation_not_supported - if the port refuses the settings
    * @throws hal::io_error - if the port can't be opened for another reason
    */
-  explicit serial(std::string const& p_path,
+  explicit serial(std::string_view p_path,
                   std::span<hal::byte> p_receive_buffer
                   [[clang::lifetimebound]],
                   settings const& p_settings = {});
@@ -210,12 +217,12 @@ public:
 
 private:
   /**
-   * Any baud rate that the adapter supports works, not only the standard ones.
-   * A pseudo-terminal has no baud rate, so it accepts them all.
+   * Waits for data that's already written to go out at the old settings. A
+   * pseudo-terminal has no baud rate, so it accepts them all.
    *
    * @throws hal::operation_not_supported - for `parity::forced1` and
    * `parity::forced0`, which macOS doesn't have, or a baud rate that the
-   * adapter doesn't support. The settings stay as they were.
+   * adapter's driver refuses. The settings stay as they were.
    * @throws hal::not_connected - if the port was unplugged
    */
   void driver_configure(settings const& p_settings) override;
