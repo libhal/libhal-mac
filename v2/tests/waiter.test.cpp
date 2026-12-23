@@ -42,14 +42,32 @@ int main()
 
   "a notification before block is kept"_test = []() {
     // Setup
-    auto& waiter = hal::current_waiter();
-    waiter.notify();
+    // block() has no time limit, so it gets a thread of its own. If the
+    // notification is lost, this test fails after a second rather than never
+    // ending.
+    std::promise<hal::blocking_waiter*> waiting;
+    std::promise<bool> notified_again;
+    auto second_wait = notified_again.get_future();
+    std::jthread const other([&waiting, &notified_again]() {
+      auto& waiter = hal::current_waiter();
+      waiter.notify();
+      waiting.set_value(&waiter);
 
-    // Exercise + Verify
-    // Returns at once, or this test never ends
-    waiter.block();
+      // Exercise
+      waiter.block();
+      notified_again.set_value(waiter.block_for(1ms));
+    });
+    auto* const waiter = waiting.get_future().get();
+
+    // Verify
+    auto const returned = second_wait.wait_for(1s) == std::future_status::ready;
+    expect(returned);
+    if (not returned) {
+      // Let the thread end
+      waiter->notify();
+    }
     // The first block used the notification up
-    expect(not waiter.block_for(1ms));
+    expect(not second_wait.get());
   };
 
   "clear discards a notification"_test = []() {
