@@ -1,0 +1,335 @@
+// Copyright 2026 Khalil Estell and the libhal contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+module;
+
+#include <cerrno>
+
+#include <IOKit/serial/ioss.h>
+#include <fcntl.h>
+#include <sys/ioctl.h>
+#include <sys/select.h>
+#include <termios.h>
+#include <unistd.h>
+
+module hal.mac;
+
+import std;
+
+import hal;
+
+import :serial;
+
+namespace hal::mac {
+open_file::open_file(int p_descriptor)
+  : m_descriptor(p_descriptor)
+{
+}
+
+open_file::~open_file()
+{
+  ::close(m_descriptor);
+}
+
+int open_file::descriptor() const
+{
+  return m_descriptor;
+}
+
+receiver::receiver(int p_descriptor, std::span<hal::byte> p_buffer)
+  : m_descriptor(p_descriptor)
+  , m_buffer(p_buffer)
+{
+  if (::pipe(m_stop.data()) != 0) {
+    throw hal::io_error(this);
+  }
+}
+
+receiver::~receiver()
+{
+  if (m_thread.joinable()) {
+    char const anything = 0;
+    // This can't fail: the pipe is empty, and both of its ends are open
+    static_cast<void>(::write(m_stop[1], &anything, sizeof(anything)));
+    m_thread.join();
+  }
+  ::close(m_stop[0]);
+  ::close(m_stop[1]);
+}
+
+void receiver::start()
+{
+  m_thread = std::thread(&receiver::run, this);
+}
+
+hal::circular_span<hal::byte const> receiver::buffer() const
+{
+  return m_buffer;
+}
+
+hal::usize receiver::count() const
+{
+  // Acquire pairs with the release in run(), so that the bytes this count
+  // covers are visible to the caller
+  return m_count.load(std::memory_order_acquire);
+}
+
+void receiver::run()
+{
+  while (true) {
+    fd_set readable;
+    FD_ZERO(&readable);
+    FD_SET(m_descriptor, &readable);
+    FD_SET(m_stop[0], &readable);
+    // Not poll(), which doesn't support devices on macOS
+    auto const ready = ::select(std::max(m_descriptor, m_stop[0]) + 1,
+                                &readable,
+                                nullptr,
+                                nullptr,
+                                nullptr);
+    if (ready < 0) {
+      if (errno == EINTR) {
+        continue;
+      }
+      return;
+    }
+    if (FD_ISSET(m_stop[0], &readable)) {
+      return;
+    }
+
+    // Read straight into the buffer, up to its end
+    auto const count = m_count.load(std::memory_order_relaxed);
+    auto const space = m_buffer.subspan(count % m_buffer.size());
+    auto const received = ::read(m_descriptor, space.data(), space.size());
+    if (received > 0) {
+      m_count.store(count + static_cast<hal::usize>(received),
+                    std::memory_order_release);
+    } else if ((received == 0) or ((errno != EAGAIN) and (errno != EINTR))) {
+      // No more data will come
+      return;
+    }
+  }
+}
+
+namespace {
+/// Open a port for a serial object, or throw if that isn't possible
+int open_port(std::string const& p_path, void const* p_instance)
+{
+  // - O_NOCTTY: don't let the port become this program's terminal, whose
+  //   control characters could stop the program.
+  // - O_NONBLOCK: don't wait for the device to turn on its carrier detect
+  //   signal. It also keeps read() and write() from waiting, which select()
+  //   does instead, with a time limit.
+  auto const descriptor =
+    ::open(p_path.c_str(), O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
+  if (descriptor < 0) {
+    switch (errno) {
+      case ENOENT:
+      case ENXIO:
+      case ENODEV:
+      case EISDIR:
+        throw hal::no_such_device(0, p_instance);
+      case EBUSY:
+        throw hal::device_or_resource_busy(p_instance);
+      case EACCES:
+      case EPERM:
+        throw hal::operation_not_permitted(p_instance);
+      default:
+        throw hal::io_error(p_instance);
+    }
+  }
+  return descriptor;
+}
+}  // namespace
+
+serial::serial(std::string const& p_path,
+               std::span<hal::byte> p_receive_buffer,
+               settings const& p_settings)
+  : m_port(open_port(p_path, this))
+  , m_receiver(m_port.descriptor(), p_receive_buffer)
+{
+  if (p_receive_buffer.empty()) {
+    throw hal::argument_out_of_domain(this);
+  }
+  if (::isatty(m_port.descriptor()) == 0) {
+    throw hal::no_such_device(0, this);
+  }
+  // Refuse to share the port. Two programs that read from one port each get
+  // part of the data.
+  if (::ioctl(m_port.descriptor(), TIOCEXCL) != 0) {
+    throw_errno();
+  }
+
+  driver_configure(p_settings);
+
+  // Last, so that nothing is received at the wrong settings
+  m_receiver.start();
+}
+
+void serial::throw_errno()
+{
+  switch (errno) {
+    // What macOS reports for an unplugged adapter
+    case ENXIO:
+    case EIO:
+      throw hal::not_connected(this);
+    case ENOTTY:
+    case EINVAL:
+      throw hal::operation_not_supported(this);
+    default:
+      throw hal::io_error(this);
+  }
+}
+
+void serial::driver_configure(settings const& p_settings)
+{
+  termios format{};
+  if (::tcgetattr(m_port.descriptor(), &format) != 0) {
+    throw_errno();
+  }
+
+  // Pass every byte through unchanged: no line editing, echo or flow control
+  ::cfmakeraw(&format);
+  // Receive data, and ignore the carrier detect signal
+  format.c_cflag |= CREAD | CLOCAL;
+
+  switch (p_settings.stop) {
+    case settings::stop_bits::one:
+      format.c_cflag &= ~static_cast<tcflag_t>(CSTOPB);
+      break;
+    case settings::stop_bits::two:
+      format.c_cflag |= CSTOPB;
+      break;
+  }
+
+  format.c_cflag &= ~static_cast<tcflag_t>(PARENB | PARODD);
+  switch (p_settings.parity) {
+    case settings::parity::none:
+      break;
+    case settings::parity::even:
+      format.c_cflag |= PARENB;
+      break;
+    case settings::parity::odd:
+      format.c_cflag |= PARENB | PARODD;
+      break;
+    case settings::parity::forced1:
+    case settings::parity::forced0:
+      throw hal::operation_not_supported(this);
+  }
+
+  // tcsetattr() only takes the standard baud rates, up to 230,400. IOSSIOSPEED
+  // takes any rate, but the next tcsetattr() undoes it. So set the rate first,
+  // which changes nothing if the adapter doesn't support it, and again after
+  // the format is set.
+  auto const set_baud_rate = [this, &p_settings]() {
+    auto baud_rate = static_cast<speed_t>(
+      p_settings.baud_rate.numerical_value_in(mp_units::si::hertz));
+    auto const result = ::ioctl(m_port.descriptor(), IOSSIOSPEED, &baud_rate);
+    // ENOTTY: a pseudo-terminal, which has no baud rate
+    if ((result != 0) and (errno != ENOTTY)) {
+      throw_errno();
+    }
+  };
+  set_baud_rate();
+  // TCSADRAIN: let data that's already written go out at the old settings
+  if (::tcsetattr(m_port.descriptor(), TCSADRAIN, &format) != 0) {
+    throw_errno();
+  }
+  set_baud_rate();
+}
+
+void serial::driver_write(mem::scatter_span<hal::byte const> p_data)
+{
+  auto const port = m_port.descriptor();
+  for (auto remaining : p_data.spans()) {
+    while (not remaining.empty()) {
+      auto const written = ::write(port, remaining.data(), remaining.size());
+      if (written > 0) {
+        remaining = remaining.subspan(static_cast<hal::usize>(written));
+        continue;
+      }
+      if ((written < 0) and (errno != EAGAIN) and (errno != EINTR)) {
+        throw_errno();
+      }
+
+      // macOS's own buffer is full, so wait for space in it
+      fd_set writable;
+      FD_ZERO(&writable);
+      FD_SET(port, &writable);
+      timeval time_limit{ .tv_sec = 1, .tv_usec = 0 };
+      if (::select(port + 1, nullptr, &writable, nullptr, &time_limit) == 0) {
+        throw hal::timed_out(this);
+      }
+    }
+  }
+}
+
+hal::circular_span<hal::byte const> serial::driver_receive_buffer()
+{
+  return m_receiver.buffer();
+}
+
+hal::usize serial::driver_receive_count()
+{
+  return m_receiver.count();
+}
+
+void serial::signal(int p_signal, bool p_on)
+{
+  if (::ioctl(m_port.descriptor(), p_on ? TIOCMBIS : TIOCMBIC, &p_signal) !=
+      0) {
+    throw_errno();
+  }
+}
+
+bool serial::signal(int p_signal)
+{
+  int signals = 0;
+  if (::ioctl(m_port.descriptor(), TIOCMGET, &signals) != 0) {
+    throw_errno();
+  }
+  return (static_cast<unsigned>(signals) & static_cast<unsigned>(p_signal)) !=
+         0U;
+}
+
+void serial::dtr(bool p_on)
+{
+  signal(TIOCM_DTR, p_on);
+}
+
+bool serial::dtr()
+{
+  return signal(TIOCM_DTR);
+}
+
+void serial::rts(bool p_on)
+{
+  signal(TIOCM_RTS, p_on);
+}
+
+bool serial::rts()
+{
+  return signal(TIOCM_RTS);
+}
+
+bool serial::dsr()
+{
+  return signal(TIOCM_DSR);
+}
+
+bool serial::cts()
+{
+  return signal(TIOCM_CTS);
+}
+}  // namespace hal::mac

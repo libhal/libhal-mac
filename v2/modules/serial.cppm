@@ -1,0 +1,242 @@
+// Copyright 2026 Khalil Estell and the libhal contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+export module hal.mac:serial;
+
+import std;
+
+import hal;
+
+namespace hal::mac {
+/// Owns an open file, and closes it when destroyed
+class open_file
+{
+public:
+  /// @param p_descriptor - the open file, from open()
+  explicit open_file(int p_descriptor);
+  open_file(open_file const&) = delete;
+  open_file& operator=(open_file const&) = delete;
+  open_file(open_file&&) = delete;
+  open_file& operator=(open_file&&) = delete;
+  ~open_file();
+
+  /// The open file, for calls such as read()
+  [[nodiscard]] int descriptor() const;
+
+private:
+  int m_descriptor;
+};
+
+/// Copies what an open file receives into a circular buffer, on a thread of
+/// its own
+class receiver
+{
+public:
+  /**
+   * @brief Get ready to receive. Call `start()` to begin.
+   *
+   * @param p_descriptor - the file to read from
+   * @param p_buffer - where the data goes. It must hold at least one byte.
+   * @throws hal::io_error - if macOS can't make a pipe
+   */
+  receiver(int p_descriptor,
+           std::span<hal::byte> p_buffer [[clang::lifetimebound]]);
+  receiver(receiver const&) = delete;
+  receiver& operator=(receiver const&) = delete;
+  receiver(receiver&&) = delete;
+  receiver& operator=(receiver&&) = delete;
+  /// Stops the thread
+  ~receiver();
+
+  /// Start the thread. It runs until this object is destroyed, or until the
+  /// file has no more data to give, such as when an adapter is unplugged.
+  void start();
+  /// Where the received data is
+  [[nodiscard]] hal::circular_span<hal::byte const> buffer() const;
+  /// How many bytes have been received
+  [[nodiscard]] hal::usize count() const;
+
+private:
+  void run();
+
+  int m_descriptor;
+  /// A pipe that wakes the thread to stop it: the end it waits on, then the
+  /// end that the destructor writes to
+  std::array<int, 2> m_stop{};
+  std::span<hal::byte> m_buffer;
+  std::atomic<hal::usize> m_count = 0;
+  std::thread m_thread;
+};
+
+/**
+ * @brief A serial port on macOS, such as a USB-to-serial adapter
+ *
+ * Usage:
+ *
+ * ```cpp
+ * using namespace mp_units::si::unit_symbols;
+ * using namespace std::string_view_literals;
+ *
+ * std::array<hal::byte, 4096> receive_buffer{};
+ * hal::mac::serial port(
+ *   "/dev/cu.usbserial-0001", receive_buffer, { .baud_rate = 2 * MHz });
+ *
+ * hal::write(port, "Hello\n"sv);
+ * ```
+ *
+ * `ls /dev/cu.*` lists the ports. Each one also has a `/dev/tty.*` name, but
+ * use the `/dev/cu.*` one.
+ *
+ * A background thread copies received data into the receive buffer, so nothing
+ * is lost while the application does something else, until the buffer wraps
+ * and overwrites data that wasn't read.
+ *
+ * macOS turns on a port's DTR and RTS signals when it opens the port, and this
+ * driver can't prevent that. Many boards wire them to their chip's reset and
+ * boot mode pins, so opening the port can leave the chip in its bootloader.
+ * For a board with DTR on reset and RTS on boot mode, start its application
+ * like this:
+ *
+ * ```cpp
+ * port.rts(false);
+ * port.dtr(true);
+ * hal::sleep_for(100ms);
+ * port.dtr(false);
+ * ```
+ */
+export class serial final : public hal::serial
+{
+public:
+  /**
+   * @brief Open a serial port
+   *
+   * No other program can open the port until this object is destroyed.
+   *
+   * @param p_path - the port's device file, such as "/dev/cu.usbserial-0001"
+   * @param p_receive_buffer - where received data goes, the oldest overwritten
+   * first. It must outlive the driver and hold at least one byte.
+   * @param p_settings - the baud rate, stop bits and parity to start with
+   * @throws hal::argument_out_of_domain - if `p_receive_buffer` is empty
+   * @throws hal::no_such_device - if there's no such file, or it isn't a
+   * serial port
+   * @throws hal::device_or_resource_busy - if another program has the port
+   * open
+   * @throws hal::operation_not_permitted - if this program isn't allowed to
+   * open the port
+   * @throws hal::operation_not_supported - if the port doesn't support the
+   * settings
+   * @throws hal::io_error - if the port can't be opened for another reason
+   */
+  explicit serial(std::string const& p_path,
+                  std::span<hal::byte> p_receive_buffer
+                  [[clang::lifetimebound]],
+                  settings const& p_settings = {});
+
+  serial(serial const&) = delete;
+  serial& operator=(serial const&) = delete;
+  serial(serial&&) = delete;
+  serial& operator=(serial&&) = delete;
+
+  /**
+   * @brief Turn the DTR (data terminal ready) signal on or off
+   *
+   * On a USB-to-serial adapter with 3.3 V or 5 V pins, the DTR pin is low
+   * while the signal is on.
+   *
+   * @param p_on - true turns the signal on
+   * @throws hal::operation_not_supported - if the port has no such signal
+   * @throws hal::not_connected - if the port was unplugged
+   */
+  void dtr(bool p_on);
+
+  /**
+   * @brief Whether the DTR (data terminal ready) signal is on
+   *
+   * @return true - if the signal is on
+   * @throws hal::operation_not_supported - if the port has no such signal
+   * @throws hal::not_connected - if the port was unplugged
+   */
+  [[nodiscard]] bool dtr();
+
+  /**
+   * @brief Turn the RTS (request to send) signal on or off
+   *
+   * On a USB-to-serial adapter with 3.3 V or 5 V pins, the RTS pin is low
+   * while the signal is on.
+   *
+   * @param p_on - true turns the signal on
+   * @throws hal::operation_not_supported - if the port has no such signal
+   * @throws hal::not_connected - if the port was unplugged
+   */
+  void rts(bool p_on);
+
+  /**
+   * @brief Whether the RTS (request to send) signal is on
+   *
+   * @return true - if the signal is on
+   * @throws hal::operation_not_supported - if the port has no such signal
+   * @throws hal::not_connected - if the port was unplugged
+   */
+  [[nodiscard]] bool rts();
+
+  /**
+   * @brief Whether the device is turning on DSR (data set ready)
+   *
+   * @return true - if the signal is on
+   * @throws hal::operation_not_supported - if the port has no such signal
+   * @throws hal::not_connected - if the port was unplugged
+   */
+  [[nodiscard]] bool dsr();
+
+  /**
+   * @brief Whether the device is turning on CTS (clear to send)
+   *
+   * @return true - if the signal is on
+   * @throws hal::operation_not_supported - if the port has no such signal
+   * @throws hal::not_connected - if the port was unplugged
+   */
+  [[nodiscard]] bool cts();
+
+private:
+  /**
+   * Any baud rate that the adapter supports works, not only the standard ones.
+   * A pseudo-terminal has no baud rate, so it accepts them all.
+   *
+   * @throws hal::operation_not_supported - for `parity::forced1` and
+   * `parity::forced0`, which macOS doesn't have, or a baud rate that the
+   * adapter doesn't support. The settings stay as they were.
+   * @throws hal::not_connected - if the port was unplugged
+   */
+  void driver_configure(settings const& p_settings) override;
+  /**
+   * Returns once macOS has taken all of the data, which can be before it's
+   * sent.
+   *
+   * @throws hal::timed_out - if the port takes no data for 1 second
+   * @throws hal::not_connected - if the port was unplugged
+   * @throws hal::io_error - if the write fails for another reason
+   */
+  void driver_write(mem::scatter_span<hal::byte const> p_data) override;
+  hal::circular_span<hal::byte const> driver_receive_buffer() override;
+  hal::usize driver_receive_count() override;
+
+  void signal(int p_signal, bool p_on);
+  bool signal(int p_signal);
+  /// Throw the exception that matches errno
+  [[noreturn]] void throw_errno();
+
+  open_file m_port;
+  receiver m_receiver;
+};
+}  // namespace hal::mac
