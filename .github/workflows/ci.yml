@@ -91,8 +91,16 @@ jobs:
       - test_v1
     runs-on: ubuntu-latest
     steps:
+      # This lists the results that pass, not the ones that fail. When no
+      # runner is free for a job, GitHub gives up on it, and its result here
+      # isn't "failure" or "cancelled". So a job whose directory changed must
+      # have succeeded.
       - name: Check job results
-        if: >-
-          contains(needs.*.result, 'failure') ||
-          contains(needs.*.result, 'cancelled')
-        run: exit 1
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          echo "$NEEDS"
+          echo "$NEEDS" | jq --exit-status '
+            all(.[]; .result == "success" or .result == "skipped")
+            and (.changes.outputs.v1 != "true" or .test_v1.result == "success")
+          '
