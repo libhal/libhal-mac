@@ -22,6 +22,7 @@
 
 export module hal.mac;
 
+export import :console;
 export import :serial;
 export import :steady_clock;
 export import :waiter;
