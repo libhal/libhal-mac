@@ -83,25 +83,32 @@ jobs:
       - run: conan build v1/demos -pr:a hal/tc/llvm -s build_type=MinSizeRel
       - run: conan build v1/demos -pr:a hal/tc/llvm -s build_type=Debug
 
-  # Builds the package and runs its unit tests and test_package.
-  deployment_check_v2:
+  # Builds the package, runs its unit tests and test_package, and builds the
+  # demos. One job does it all, because macOS runners are scarce and expensive,
+  # and a second one would build every dependency again.
+  test_v2:
+    name: 🍎 v2 on macOS
     needs: changes
     if: >-
       github.event_name == 'workflow_dispatch' ||
       needs.changes.outputs.v2 == 'true'
-    uses: libhal/ci/.github/workflows/package_and_upload.yml@5.x.y
-    with:
-      name: 🐉 LLVM 🍎 Mac ARM64
-      runner_os: macos-26
-      arch: armv8
-      os: Macos
-      compiler_profile: hal/tc/llvm-23
-      conan_version: 2.33.0  # first release that knows clang 23
-      dir: v2
-      build_types: MinSizeRel
-      timeout_minutes: 15
-      macos_on_pull_requests: true
-    secrets: inherit
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4.1.1
+      # 2.33.0 is the first release that knows clang 23
+      - run: pipx install conan==2.33.0
+      - run: conan profile detect --force
+      - run: conan config install https://github.com/libhal/conan-config2.git
+      - run: conan hal setup
+      - name: 📦 Build and test the package
+        run: >-
+          conan create v2 --version=latest -pr:a hal/tc/llvm-23
+          -s:h build_type=MinSizeRel --build=missing --build="libhal-mac/*"
+      - name: 🛠️ Build the demos
+        run: >-
+          conan build v2/demos -pr:a hal/tc/llvm-23
+          -s:h build_type=MinSizeRel --build=missing
 
   # Single required status check for branch protection. Passes when every
   # needed job either succeeded or was skipped because its directory was
@@ -113,7 +120,7 @@ jobs:
       - pre-commit
       - changes
       - test_v1
-      - deployment_check_v2
+      - test_v2
     runs-on: ubuntu-latest
     steps:
       # This lists the results that pass, not the ones that fail. When no

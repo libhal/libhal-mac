@@ -14,7 +14,8 @@ User space driver libraries for the Mac OSX operating system.
 
 Each directory is built, tested and released on its own. `v2/` is being ported
 from `v1/` one driver at a time and is released as alphas until every driver
-is ported. The commands below are for `v1/`.
+is ported. The commands below are for `v1/`, except for
+[the v2 demos](#-running-the-v2-demos).
 
 ## 📚 Software APIs & Usage
 
@@ -89,6 +90,28 @@ For `Debug` builds:
 ```bash
 ./v1/demos/build/mac/Debug/mac_demos_serial
 ```
+
+## 🧪 Running the v2 demos
+
+Create the package, then build the demos:
+
+```bash
+conan create v2 -pr:a hal/tc/llvm-23 --version=latest --build=missing
+conan build v2/demos -pr:a hal/tc/llvm-23 --build=missing
+```
+
+List the serial ports with `ls /dev/cu.*`, then run a demo with one of them:
+
+```bash
+./v2/demos/build/clang-23/Release/serial /dev/cu.usbserial-0001
+```
+
+| Demo     | What it does                                                    |
+| -------- | --------------------------------------------------------------- |
+| `serial` | Sends a line every second and prints what comes back            |
+| `can`    | Sends and prints CAN messages, through a [CanOpener][canopener] |
+
+[canopener]: https://github.com/libhal/can-opener
 
 ## Contributing
 
