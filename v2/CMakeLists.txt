@@ -28,8 +28,12 @@ libhal_add_library(mac
     MODULES
         modules/hal.mac.cppm
         modules/serial.cppm
+        modules/steady_clock.cppm
+        modules/waiter.cppm
     SOURCES
         src/serial.cpp
+        src/steady_clock.cpp
+        src/waiter.cpp
 )
 
 target_link_libraries(mac
@@ -43,6 +47,8 @@ libhal_install_library(mac NAMESPACE libhal PACKAGE_NAME libhal-mac)
 libhal_add_tests(mac
     TEST_NAMES
         serial
+        steady_clock
+        waiter
     LINK_LIBRARIES
         libhal::libhal
         libhal::util
