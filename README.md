@@ -11,7 +11,7 @@ User space driver libraries for the Mac OSX operating system.
 
 To learn about available kernel APIs, documentation will be be made available soon.
 
-To see some example code on how various APIs are used, see the programs inside the `demos` folder.
+To see some example code on how various APIs are used, see the programs inside the `v1/demos` folder.
 
 ## 🧰 Setup
 
@@ -26,16 +26,16 @@ All applications must be built on a mac to get a suitable binary.
 The demos use the `latest` version of the `libhal-mac` package to work. Before you can build the demos you need to create the `latest` package:
 
 ```bash
-conan create . -pr:a hal/tc/llvm
+conan create v1 -pr:a hal/tc/llvm
 ```
 
 > [!NOTE]
-> By not specifying a `--version`, the version `latest` is choosen.
+> By not specifying a `--version`, the version `latest` is chosen.
 
 Now you can build demos by running the following command:
 
 ```bash
-conan build demos -pr:a hal/tc/llvm
+conan build v1/demos -pr:a hal/tc/llvm
 ```
 
 > [!NOTE]
@@ -45,19 +45,19 @@ If you'd like to make a minimum sized binary or a debug binary use the following
 
 ```bash
 # For minimum sized binaries (optimized for small code size)
-conan build demos -pr:a hal/tc/llvm -s build_type=MinSizeRel
+conan build v1/demos -pr:a hal/tc/llvm -s build_type=MinSizeRel
 ```
 
 ```bash
 # For debug binaries (low optimization)
-conan build demos -pr:a hal/tc/llvm -s build_type=Debug
+conan build v1/demos -pr:a hal/tc/llvm -s build_type=Debug
 ```
 
 We default to `Release` builds when building for Mac OSX.
-By default the binaries will be built in the `./demos/build/mac/Release`
+By default the binaries will be built in the `./v1/demos/build/mac/Release`
 directory. There you can find your executables and build artifacts.
-For `MinSizeRel` the binaries will be in `./demos/build/mac/MinSizeRel`.
-For `Debug` the binaries will be in `./demos/build/mac/Debug`.
+For `MinSizeRel` the binaries will be in `./v1/demos/build/mac/MinSizeRel`.
+For `Debug` the binaries will be in `./v1/demos/build/mac/Debug`.
 
 ## 💾 Executing Programs
 
@@ -66,19 +66,19 @@ To execute the program simply run the following:
 For `Release` builds:
 
 ```bash
-./demos/build/mac/Release/mac_demos_serial
+./v1/demos/build/mac/Release/mac_demos_serial
 ```
 
 For `MinSizeRel` builds:
 
 ```bash
-./demos/build/mac/MinSizeRel/mac_demos_serial
+./v1/demos/build/mac/MinSizeRel/mac_demos_serial
 ```
 
 For `Debug` builds:
 
 ```bash
-./demos/build/mac/Debug/mac_demos_serial
+./v1/demos/build/mac/Debug/mac_demos_serial
 ```
 
 ## Contributing

@@ -29,4 +29,6 @@ permissions:
 jobs:
   api:
     uses: libhal/ci/.github/workflows/api_docs_gen.yml@5.x.y
+    with:
+      dir: v1
     secrets: inherit
