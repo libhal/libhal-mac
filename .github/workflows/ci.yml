@@ -97,7 +97,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4.1.1
       # 2.33.0 is the first release that knows clang 23
-      - run: pipx install conan==2.33.0
+      - run: pipx install "conan>=2.33.0"
       - run: conan profile detect --force
       - run: conan config install https://github.com/libhal/conan-config2.git
       - run: conan hal setup
