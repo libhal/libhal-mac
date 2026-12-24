@@ -20,7 +20,7 @@ import hal;
 
 import :waiter;
 
-namespace hal::mac {
+namespace hal::mac::inline v2 {
 hal::blocking_waiter& thread_waiter::current()
 {
   thread_local thread_waiter waiter;
@@ -74,4 +74,4 @@ hal::waiter_provider install_waiter_provider() noexcept
 {
   return hal::set_waiter_provider(&thread_waiter::current);
 }
-}  // namespace hal::mac
+}  // namespace hal::mac::inline v2
