@@ -18,7 +18,7 @@ import std;
 
 import hal;
 
-namespace hal::mac {
+namespace hal::mac::inline v2 {
 /// Owns an open file, and closes it when destroyed
 class open_file
 {
@@ -246,4 +246,4 @@ private:
   open_file m_port;
   receiver m_receiver;
 };
-}  // namespace hal::mac
+}  // namespace hal::mac::inline v2
