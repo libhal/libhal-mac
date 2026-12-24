@@ -21,3 +21,5 @@
  */
 
 export module hal.mac;
+
+export import :serial;

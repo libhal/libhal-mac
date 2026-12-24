@@ -128,4 +128,6 @@ jobs:
           echo "$NEEDS" | jq --exit-status '
             all(.[]; .result == "success" or .result == "skipped")
             and (.changes.outputs.v1 != "true" or .test_v1.result == "success")
+            and (.changes.outputs.v2 != "true"
+                 or .deployment_check_v2.result == "success")
           '

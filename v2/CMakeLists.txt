@@ -27,6 +27,9 @@ libhal_project_init()
 libhal_add_library(mac
     MODULES
         modules/hal.mac.cppm
+        modules/serial.cppm
+    SOURCES
+        src/serial.cpp
 )
 
 target_link_libraries(mac
@@ -39,7 +42,7 @@ libhal_apply_compile_options(mac)
 libhal_install_library(mac NAMESPACE libhal PACKAGE_NAME libhal-mac)
 libhal_add_tests(mac
     TEST_NAMES
-        main
+        serial
     LINK_LIBRARIES
         libhal::libhal
         libhal::util
