@@ -20,7 +20,7 @@ import hal;
 
 import :steady_clock;
 
-namespace hal::mac {
+namespace hal::mac::inline v2 {
 hal::hertz steady_clock::driver_frequency()
 {
   return 1'000'000'000 * mp_units::si::hertz;
@@ -32,4 +32,4 @@ hal::u64 steady_clock::driver_uptime()
     std::chrono::steady_clock::now() - m_start;
   return static_cast<hal::u64>(uptime.count());
 }
-}  // namespace hal::mac
+}  // namespace hal::mac::inline v2

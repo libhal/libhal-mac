@@ -18,7 +18,7 @@ import std;
 
 import hal;
 
-namespace hal::mac {
+namespace hal::mac::inline v2 {
 /**
  * @brief The waiter that `hal::sleep_for()` and drivers use on macOS
  *
@@ -67,4 +67,4 @@ private:
  * nullptr if there was none
  */
 export hal::waiter_provider install_waiter_provider() noexcept;
-}  // namespace hal::mac
+}  // namespace hal::mac::inline v2
