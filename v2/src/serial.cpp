@@ -275,6 +275,19 @@ void serial::driver_configure(settings const& p_settings)
     throw_errno();
   }
   set_baud_rate();
+
+  // Measured: once macOS's buffer is full, it takes no more data until nearly
+  // all of it has gone out. Doubling that time covers slower adapters, and the
+  // extra bits per byte with parity or two stop bits.
+  constexpr hal::i64 buffer_bytes = 16'384;
+  constexpr hal::i64 bits_per_byte = 10;
+  constexpr hal::i64 microseconds_per_second = 1'000'000;
+  // At least 1, to never divide by 0
+  auto const baud_rate = std::max<hal::i64>(
+    1, p_settings.baud_rate.numerical_value_in(mp_units::si::hertz));
+  auto const full_buffer_time = std::chrono::microseconds(
+    (buffer_bytes * bits_per_byte * microseconds_per_second) / baud_rate);
+  m_write_limit = (2 * full_buffer_time) + std::chrono::milliseconds(100);
 }
 
 void serial::driver_write(mem::scatter_span<hal::byte const> p_data)
@@ -297,7 +310,12 @@ void serial::driver_write(mem::scatter_span<hal::byte const> p_data)
       fd_set writable;
       FD_ZERO(&writable);
       FD_SET(port, &writable);
-      timeval time_limit{ .tv_sec = 1, .tv_usec = 0 };
+      auto const seconds =
+        std::chrono::floor<std::chrono::seconds>(m_write_limit);
+      timeval time_limit{
+        .tv_sec = static_cast<time_t>(seconds.count()),
+        .tv_usec = static_cast<suseconds_t>((m_write_limit - seconds).count()),
+      };
       if (::select(port + 1, nullptr, &writable, nullptr, &time_limit) == 0) {
         throw hal::timed_out(this);
       }
