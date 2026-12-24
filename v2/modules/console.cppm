@@ -20,7 +20,7 @@ import hal;
 
 import :serial;
 
-namespace hal::mac {
+namespace hal::mac::inline v2 {
 /**
  * @brief This program's terminal as a serial port
  *
@@ -69,4 +69,4 @@ private:
 
   receiver m_receiver;
 };
-}  // namespace hal::mac
+}  // namespace hal::mac::inline v2

@@ -26,7 +26,7 @@ import hal;
 
 import :console;
 
-namespace hal::mac {
+namespace hal::mac::inline v2 {
 console::console(std::span<hal::byte> p_receive_buffer)
   : m_receiver(STDIN_FILENO, p_receive_buffer)
 {
@@ -62,4 +62,4 @@ hal::usize console::driver_receive_count()
 {
   return m_receiver.count();
 }
-}  // namespace hal::mac
+}  // namespace hal::mac::inline v2
