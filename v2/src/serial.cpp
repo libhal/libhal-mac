@@ -382,4 +382,50 @@ bool serial::cts()
 {
   return signal(TIOCM_CTS);
 }
+
+serial::output_pin::output_pin(hal::ref<serial> p_port, output_signal p_signal)
+  : m_port(p_port)
+  , m_signal(p_signal == output_signal::dtr ? TIOCM_DTR : TIOCM_RTS)
+{
+  // Throws if the port doesn't have the signal
+  std::ignore = m_port->signal(m_signal);
+}
+
+void serial::output_pin::driver_configure(hal::pin_settings const& p_settings)
+{
+  if ((p_settings.resistor != hal::pin_resistor::none) or
+      p_settings.open_drain) {
+    throw hal::operation_not_supported(this);
+  }
+}
+
+bool serial::output_pin::driver_level()
+{
+  return not m_port->signal(m_signal);
+}
+
+void serial::output_pin::driver_level(bool p_high)
+{
+  m_port->signal(m_signal, not p_high);
+}
+
+serial::input_pin::input_pin(hal::ref<serial> p_port, input_signal p_signal)
+  : m_port(p_port)
+  , m_signal(p_signal == input_signal::dsr ? TIOCM_DSR : TIOCM_CTS)
+{
+  // Throws if the port doesn't have the signal
+  std::ignore = m_port->signal(m_signal);
+}
+
+void serial::input_pin::driver_configure(hal::pin_settings const& p_settings)
+{
+  if (p_settings.resistor != hal::pin_resistor::none) {
+    throw hal::operation_not_supported(this);
+  }
+}
+
+bool serial::input_pin::driver_level()
+{
+  return not m_port->signal(m_signal);
+}
 }  // namespace hal::mac::inline v2

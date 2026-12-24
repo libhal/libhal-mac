@@ -128,10 +128,41 @@ private:
  * hal::sleep_for(100ms);
  * port.dtr(false);
  * ```
+ *
+ * A driver that takes a pin can use these signals too: `serial::output_pin` is
+ * a `hal::output_pin` for DTR or RTS, and `serial::input_pin` is a
+ * `hal::input_pin` for DSR or CTS:
+ *
+ * ```cpp
+ * using hal::mac::serial;
+ * serial::output_pin reset(port, serial::output_signal::dtr);
+ * reset.level(false);
+ * ```
  */
 export class serial final : public hal::serial
 {
 public:
+  /// The signals that this computer drives
+  enum class output_signal : hal::u8
+  {
+    /// Data terminal ready
+    dtr,
+    /// Request to send
+    rts
+  };
+
+  /// The signals that the device drives
+  enum class input_signal : hal::u8
+  {
+    /// Data set ready
+    dsr,
+    /// Clear to send
+    cts
+  };
+
+  class output_pin;
+  class input_pin;
+
   /**
    * @brief Open a serial port
    *
@@ -254,5 +285,86 @@ private:
   /// How long a write waits for the port to take more data. driver_configure()
   /// sets it.
   std::chrono::microseconds m_write_limit{};
+};
+
+/**
+ * @brief A serial port's DTR or RTS signal, as a `hal::output_pin`
+ *
+ * `level(true)` drives the pin high, which turns the signal off: on adapters
+ * with 3.3 V or 5 V pins, a signal's pin is low while the signal is on. An
+ * adapter with RS-232 voltages, such as one with a 9-pin connector, does the
+ * opposite, so its pin goes low for `level(true)`.
+ *
+ * Making a pin doesn't change its level. macOS turns DTR and RTS on when it
+ * opens the port, so both pins start low.
+ */
+class serial::output_pin final : public hal::output_pin
+{
+public:
+  /**
+   * @brief Make a pin from one of a port's signals
+   *
+   * @param p_port - the port. It must outlive the pin.
+   * @param p_signal - the signal to drive
+   * @throws hal::operation_not_supported - if the port has no such signal
+   * @throws hal::not_connected - if the port was unplugged
+   */
+  output_pin(hal::ref<serial> p_port [[clang::lifetimebound]],
+             output_signal p_signal);
+
+private:
+  /**
+   * The pin has nothing to configure.
+   *
+   * @throws hal::operation_not_supported - if the settings ask for a pull
+   * resistor or open drain
+   */
+  void driver_configure(hal::pin_settings const& p_settings) override;
+  /// @throws hal::not_connected - if the port was unplugged
+  bool driver_level() override;
+  /// @throws hal::not_connected - if the port was unplugged
+  void driver_level(bool p_high) override;
+
+  hal::ref<serial> m_port;
+  /// The signal's bit in macOS's set of signals
+  int m_signal;
+};
+
+/**
+ * @brief A serial port's DSR or CTS signal, as a `hal::input_pin`
+ *
+ * `level()` is true while the pin is high, which means that the signal is off:
+ * on adapters with 3.3 V or 5 V pins, a signal's pin is low while the signal is
+ * on. An adapter with RS-232 voltages, such as one with a 9-pin connector, does
+ * the opposite.
+ */
+class serial::input_pin final : public hal::input_pin
+{
+public:
+  /**
+   * @brief Make a pin from one of a port's signals
+   *
+   * @param p_port - the port. It must outlive the pin.
+   * @param p_signal - the signal to read
+   * @throws hal::operation_not_supported - if the port has no such signal
+   * @throws hal::not_connected - if the port was unplugged
+   */
+  input_pin(hal::ref<serial> p_port [[clang::lifetimebound]],
+            input_signal p_signal);
+
+private:
+  /**
+   * The pin has nothing to configure.
+   *
+   * @throws hal::operation_not_supported - if the settings ask for a pull
+   * resistor
+   */
+  void driver_configure(hal::pin_settings const& p_settings) override;
+  /// @throws hal::not_connected - if the port was unplugged
+  bool driver_level() override;
+
+  hal::ref<serial> m_port;
+  /// The signal's bit in macOS's set of signals
+  int m_signal;
 };
 }  // namespace hal::mac::inline v2

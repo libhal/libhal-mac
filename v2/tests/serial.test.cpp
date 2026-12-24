@@ -290,6 +290,20 @@ int main()
       [&]() { static_cast<void>(port.cts()); }));
   };
 
+  "a pin on a port without signals throws"_test = []() {
+    // Setup
+    using hal::mac::serial;
+    fake_device const device;
+    std::array<hal::byte, 16> buffer{};
+    serial port(device.path(), buffer);
+
+    // Exercise + Verify
+    expect(throws<hal::operation_not_supported>(
+      [&]() { serial::output_pin(port, serial::output_signal::dtr); }));
+    expect(throws<hal::operation_not_supported>(
+      [&]() { serial::input_pin(port, serial::input_signal::cts); }));
+  };
+
   "an unplugged port throws from write, and still closes"_test = []() {
     // Setup
     fake_device device;
