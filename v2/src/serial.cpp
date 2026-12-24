@@ -145,7 +145,11 @@ namespace {
 int open_port(std::string_view p_path, void const* p_instance)
 {
   // open() needs a null character after the path, which a string_view may not
-  // have
+  // have, so this makes a copy that has one.
+  //
+  // The copy is an exception to libhal's rule on memory. Normally, memory is
+  // only allocated during startup and never freed, but this is freed when the
+  // function returns. That's fine on a computer, which has plenty of memory.
   std::string const path(p_path);
   // - O_NOCTTY: don't let the port become this program's terminal, whose
   //   control characters could stop the program.
@@ -281,13 +285,18 @@ void serial::driver_configure(settings const& p_settings)
   // extra bits per byte with parity or two stop bits.
   constexpr hal::i64 buffer_bytes = 16'384;
   constexpr hal::i64 bits_per_byte = 10;
+  constexpr hal::i64 buffer_bits = buffer_bytes * bits_per_byte;
   constexpr hal::i64 microseconds_per_second = 1'000'000;
+
+  hal::i64 const requested_rate =
+    p_settings.baud_rate.numerical_value_in(mp_units::si::hertz);
   // At least 1, to never divide by 0
-  auto const baud_rate = std::max<hal::i64>(
-    1, p_settings.baud_rate.numerical_value_in(mp_units::si::hertz));
-  auto const full_buffer_time = std::chrono::microseconds(
-    (buffer_bytes * bits_per_byte * microseconds_per_second) / baud_rate);
-  m_write_limit = (2 * full_buffer_time) + std::chrono::milliseconds(100);
+  auto const baud_rate = std::max(requested_rate, hal::i64{ 1 });
+
+  using namespace std::chrono_literals;
+  auto const buffer_time = std::chrono::microseconds(
+    (buffer_bits * microseconds_per_second) / baud_rate);
+  m_write_limit = (2 * buffer_time) + 100ms;
 }
 
 void serial::driver_write(mem::scatter_span<hal::byte const> p_data)
