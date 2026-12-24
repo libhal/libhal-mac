@@ -184,13 +184,40 @@ int main()
 
   "write throws when the device stops taking data"_test = []() {
     // Setup
+    using namespace mp_units::si::unit_symbols;
     fake_device const device;
     std::array<hal::byte, 16> buffer{};
-    hal::mac::serial port(device.path(), buffer);
+    hal::mac::serial port(device.path(), buffer, { .baud_rate = 2 * MHz });
     std::vector<hal::byte> const data(100'000);
 
-    // Exercise + Verify
+    // Exercise
+    auto const start = std::chrono::steady_clock::now();
     expect(throws<hal::timed_out>([&]() { port.write({ data }); }));
+    auto const elapsed = std::chrono::steady_clock::now() - start;
+
+    // Verify: 16 KiB takes 82 ms at this rate, so the limit is 264 ms
+    expect(elapsed > 250ms);
+    expect(elapsed < 600ms);
+  };
+
+  "write waits longer at a lower baud rate"_test = []() {
+    // Setup
+    using namespace mp_units::si::unit_symbols;
+    fake_device const device;
+    std::array<hal::byte, 16> buffer{};
+    hal::mac::serial port(device.path(), buffer, { .baud_rate = 2 * MHz });
+    std::vector<hal::byte> const data(100'000);
+
+    // Exercise: 16 KiB takes 711 ms at this rate, so the limit is 1.52 s
+    port.configure({ .baud_rate = 230'400 * Hz });
+    auto received = std::async(std::launch::async, [&]() {
+      std::this_thread::sleep_for(700ms);
+      return device.receive(data.size());
+    });
+    expect(nothrow([&]() { port.write({ data }); }));
+
+    // Verify
+    expect(data == received.get());
   };
 
   "receives every byte unchanged"_test = []() {
