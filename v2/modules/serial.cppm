@@ -110,6 +110,12 @@ private:
  * the CH343's, accept every rate, so a rate that the adapter can't make doesn't
  * always throw an exception.
  *
+ * A write throws `hal::timed_out` if the port stops taking data. How long it
+ * waits first depends on the baud rate, because macOS can take as long as its
+ * full 16 KiB buffer needs to go out before it has space again. The limit is
+ * twice that, plus 100 ms: 0.3 seconds at 2,000,000 baud, 3 seconds at 115,200
+ * and 34 seconds at 9,600.
+ *
  * macOS turns on a port's DTR and RTS signals when it opens the port, and this
  * driver can't prevent that. Many boards wire them to their chip's reset and
  * boot mode pins, so opening the port can leave the chip in its bootloader.
@@ -230,7 +236,7 @@ private:
    * Returns once macOS has taken all of the data, which can be before it's
    * sent.
    *
-   * @throws hal::timed_out - if the port takes no data for 1 second
+   * @throws hal::timed_out - if the port takes no data for `m_write_limit`
    * @throws hal::not_connected - if the port was unplugged
    * @throws hal::io_error - if the write fails for another reason
    */
@@ -245,5 +251,8 @@ private:
 
   open_file m_port;
   receiver m_receiver;
+  /// How long a write waits for the port to take more data. driver_configure()
+  /// sets it.
+  std::chrono::microseconds m_write_limit{};
 };
 }  // namespace hal::mac::inline v2
