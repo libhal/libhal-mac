@@ -33,7 +33,7 @@ import hal;
 
 import :serial;
 
-namespace hal::mac {
+namespace hal::mac::inline v2 {
 open_file::open_file(int p_descriptor)
   : m_descriptor(p_descriptor)
 {
@@ -364,4 +364,4 @@ bool serial::cts()
 {
   return signal(TIOCM_CTS);
 }
-}  // namespace hal::mac
+}  // namespace hal::mac::inline v2

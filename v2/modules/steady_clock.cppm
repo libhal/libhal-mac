@@ -18,7 +18,7 @@ import std;
 
 import hal;
 
-namespace hal::mac {
+namespace hal::mac::inline v2 {
 /**
  * @brief macOS's steady clock, for drivers that take a `hal::steady_clock`
  *
@@ -42,4 +42,4 @@ private:
   std::chrono::steady_clock::time_point m_start =
     std::chrono::steady_clock::now();
 };
-}  // namespace hal::mac
+}  // namespace hal::mac::inline v2
