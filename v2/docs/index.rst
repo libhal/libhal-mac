@@ -10,7 +10,7 @@ macOS. Import ``hal.mac`` to use them.
    :stub-columns: 1
 
    * - Serial
-     - :doc:`Serial port <serial>`, :doc:`Console <console>`
+     - :doc:`Serial port <serial>`
    * - Time
      - :doc:`Waiter <waiter>`, :doc:`Steady clock <steady_clock>`
 
@@ -20,6 +20,5 @@ macOS. Import ``hal.mac`` to use them.
    :caption: Drivers
 
    serial
-   console
    waiter
    steady_clock
