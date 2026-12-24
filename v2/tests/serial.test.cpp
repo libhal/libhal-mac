@@ -182,12 +182,14 @@ int main()
     expect(data == received.get());
   };
 
-  "write throws when the device stops taking data"_test = []() {
+  "write throws when nothing reads the data"_test = []() {
     // Setup
     using namespace mp_units::si::unit_symbols;
     fake_device const device;
     std::array<hal::byte, 16> buffer{};
     hal::mac::serial port(device.path(), buffer, { .baud_rate = 2 * MHz });
+    // More than macOS can buffer. The device only takes data in receive(),
+    // which this test never calls, so the buffer fills up and stays full.
     std::vector<hal::byte> const data(100'000);
 
     // Exercise
