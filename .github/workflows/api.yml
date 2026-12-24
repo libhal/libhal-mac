@@ -15,12 +15,15 @@
 name: 📚 Deploy APIs
 
 on:
+  pull_request:
+    paths:
+      - "v2/docs/**"
+      - "v2/modules/**"
+      - ".github/workflows/api.yml"
   release:
-    types:
-      - published
+    types: [published]
   push:
-    branches:
-      - main
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -30,5 +33,9 @@ jobs:
   api:
     uses: libhal/ci/.github/workflows/api_docs_gen.yml@5.x.y
     with:
-      dir: v1
+      version: ${{ github.event.pull_request.head.sha || github.ref_name }}
+      dry_run: ${{ github.event_name == 'pull_request' }}
+      # 1.x releases build the libhal 4 pages. Everything else builds v2's.
+      dir: ${{ startsWith(github.ref_name, '1.') && 'v1' || 'v2' }}
+      warnings_as_errors: ${{ !startsWith(github.ref_name, '1.') }}
     secrets: inherit
