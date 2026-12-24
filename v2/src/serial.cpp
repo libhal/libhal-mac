@@ -92,8 +92,49 @@ hal::usize receiver::count() const
   return m_count.load(std::memory_order_acquire);
 }
 
+void receiver::idle_time(std::chrono::microseconds p_time)
+{
+  m_idle_time = p_time;
+}
+
+bool receiver::subscribe(hal::serial_receive_callback& p_callback,
+                         hal::serial_event p_events)
+{
+  std::scoped_lock const hold(m_callback_mutex);
+  if (m_callback != nullptr) {
+    return false;
+  }
+  m_callback = &p_callback;
+  m_events = p_events;
+  return true;
+}
+
+void receiver::unsubscribe() noexcept
+{
+  std::scoped_lock const hold(m_callback_mutex);
+  m_callback = nullptr;
+}
+
+void receiver::report(hal::serial_event p_event)
+{
+  std::scoped_lock const hold(m_callback_mutex);
+  if ((m_callback != nullptr) and (m_events & p_event)) {
+    m_callback->callback(p_event);
+  }
+}
+
 void receiver::run()
 {
+  // How many times a buffer has filled to its middle or its end, after this
+  // many bytes
+  auto const halves_filled = [this](hal::usize p_count) {
+    auto const laps = p_count / m_buffer.size();
+    auto const position = p_count % m_buffer.size();
+    return (2 * laps) + (position >= (m_buffer.size() / 2) ? 1 : 0);
+  };
+  // Whether data has arrived that `idle` wasn't reported for
+  bool receiving = false;
+
   while (true) {
     // Sleep until the port has data or the destructor writes to the pipe.
     //
@@ -108,13 +149,23 @@ void receiver::run()
     FD_SET(m_descriptor, &readable);
     FD_SET(m_stop_output, &readable);
     // The first parameter is one more than the highest descriptor in the set.
-    // The rest are files to wait on for writing and for errors, and a time
-    // limit, none of which are needed here.
+    // The next two are files to wait on for writing and for errors, which
+    // aren't needed here. The last is a time limit, or null to wait forever.
+    // Only a port that was receiving can become idle.
+    timeval idle_time{
+      .tv_sec = 0,
+      .tv_usec = static_cast<suseconds_t>(m_idle_time.load().count()),
+    };
     auto const ready = ::select(std::max(m_descriptor, m_stop_output) + 1,
                                 &readable,
                                 nullptr,
                                 nullptr,
-                                nullptr);
+                                receiving ? &idle_time : nullptr);
+    if (ready == 0) {
+      receiving = false;
+      report(hal::serial_event::idle);
+      continue;
+    }
     if (ready < 0) {
       // EINTR: a signal for this program ended the wait early
       if (errno == EINTR) {
@@ -131,8 +182,12 @@ void receiver::run()
     auto const space = m_buffer.subspan(count % m_buffer.size());
     auto const received = ::read(m_descriptor, space.data(), space.size());
     if (received > 0) {
-      m_count.store(count + static_cast<hal::usize>(received),
-                    std::memory_order_release);
+      auto const new_count = count + static_cast<hal::usize>(received);
+      m_count.store(new_count, std::memory_order_release);
+      receiving = true;
+      if (halves_filled(new_count) != halves_filled(count)) {
+        report(hal::serial_event::high_water);
+      }
     } else if ((received == 0) or ((errno != EAGAIN) and (errno != EINTR))) {
       // No more data will come
       return;
@@ -297,6 +352,14 @@ void serial::driver_configure(settings const& p_settings)
   auto const buffer_time = std::chrono::microseconds(
     (buffer_bits * microseconds_per_second) / baud_rate);
   m_write_limit = (2 * buffer_time) + 100ms;
+
+  // At most half a second, because select() takes less than a second in
+  // microseconds
+  constexpr hal::i64 two_bytes_bits = 2 * bits_per_byte;
+  auto const two_bytes_time = std::chrono::microseconds(
+    (two_bytes_bits * microseconds_per_second) / baud_rate);
+  m_receiver.idle_time(
+    std::min<std::chrono::microseconds>(two_bytes_time, 500ms));
 }
 
 void serial::driver_write(mem::scatter_span<hal::byte const> p_data)
@@ -390,6 +453,30 @@ bool serial::dsr()
 bool serial::cts()
 {
   return signal(TIOCM_CTS);
+}
+
+serial::interrupt::interrupt(hal::ref<serial> p_port)
+  : m_port(p_port)
+{
+}
+
+void serial::interrupt::driver_on_receive(
+  hal::serial_receive_callback& p_callback,
+  hal::serial_event p_events)
+{
+  constexpr auto supported =
+    hal::serial_event::idle | hal::serial_event::high_water;
+  if ((p_events | supported) != supported) {
+    throw hal::operation_not_supported(this);
+  }
+  if (not m_port->m_receiver.subscribe(p_callback, p_events)) {
+    throw hal::subscription_busy(this);
+  }
+}
+
+void serial::interrupt::driver_clear_receive() noexcept
+{
+  m_port->m_receiver.unsubscribe();
 }
 
 serial::output_pin::output_pin(hal::ref<serial> p_port, output_signal p_signal)
