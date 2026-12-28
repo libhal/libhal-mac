@@ -38,8 +38,8 @@ class demos(ConanFile):
         self.requires("libhal-mac/latest")
         # libhal 5 and libhal-util 6 are only released as pre-releases
         # (alpha.N) so far. Remove include_prerelease once they are published.
-        self.requires("libhal/[>=5.0.0-alpha.43 <6, include_prerelease]")
-        self.requires("libhal-util/[>=6.0.0-alpha.28 <7, include_prerelease]")
+        self.requires("libhal/[>=5.0.0-alpha.47 <6, include_prerelease]")
+        self.requires("libhal-util/[>=6.0.0-alpha.33 <7, include_prerelease]")
         # For the can demo's CAN adapter
         self.requires("libhal-expander/[>=2.0.0-alpha.9 <3, include_prerelease]")
 
