@@ -115,7 +115,7 @@ List the serial ports with `ls /dev/cu.*`, then run a demo with one of them:
 
 ## Contributing
 
-See [`CONTRIBUTING.md`](CONTRIBUTING.md) for details.
+See [`CONTRIBUTING.md`](https://github.com/libhal/.github/blob/main/CONTRIBUTING.md) for details.
 
 ## License
 
