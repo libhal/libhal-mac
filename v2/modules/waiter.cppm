@@ -37,7 +37,8 @@ public:
 private:
   void driver_notify() noexcept override;
   void driver_block() override;
-  bool driver_block_for(hal::time_duration p_timeout) override;
+  hal::u64 driver_start_timeout(hal::time_duration p_timeout) override;
+  bool driver_block_until(timeout& p_timeout) override;
   void driver_sleep_for(hal::time_duration p_duration) override;
   void driver_clear() noexcept override;
 

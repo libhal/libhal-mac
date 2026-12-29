@@ -117,6 +117,65 @@ int main()
     expect(waiter.block_for(0ms));
   };
 
+  "notifications don't extend a timeout"_test = []() {
+    // Setup
+    auto& waiter = hal::current_waiter();
+    std::atomic<bool> stop = false;
+    std::jthread const other([&waiter, &stop]() {
+      while (not stop) {
+        waiter.notify();
+        std::this_thread::sleep_for(1ms);
+      }
+    });
+    auto const start = std_clock::now();
+    auto limit = waiter.start_timeout(20ms);
+
+    // Exercise
+    while (waiter.block_until(limit) and std_clock::now() - start < 1s) {
+      continue;
+    }
+    auto const waited = std_clock::now() - start;
+    stop = true;
+
+    // Verify
+    expect(waited >= 20ms);
+    expect(waited < 1s);
+  };
+
+  "a timeout accepts one notification after its time ran out"_test = []() {
+    // Setup
+    auto& waiter = hal::current_waiter();
+    waiter.clear();
+    auto limit = waiter.start_timeout(0ms);
+
+    // Exercise
+    waiter.notify();
+    auto const first = waiter.block_until(limit);
+    waiter.notify();
+    auto const second = waiter.block_until(limit);
+
+    // Verify
+    expect(first);
+    expect(not second);
+  };
+
+  "waiting for something else counts toward a timeout"_test = []() {
+    // Setup
+    auto& waiter = hal::current_waiter();
+    waiter.clear();
+    auto limit = waiter.start_timeout(20ms);
+
+    // Exercise
+    hal::sleep_for(30ms);
+    auto const start = std_clock::now();
+    auto const notified = waiter.block_until(limit);
+    auto const waited = std_clock::now() - start;
+
+    // Verify
+    expect(not notified);
+    expect(waited < 15ms);
+  };
+
   "each thread has its own waiter"_test = []() {
     // Setup
     auto const* const mine = &hal::current_waiter();
