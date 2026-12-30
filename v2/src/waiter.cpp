@@ -27,7 +27,7 @@ using wait_clock = std::chrono::steady_clock;
 static_assert(std::same_as<wait_clock::duration, hal::time_duration>);
 }  // namespace
 
-hal::blocking_waiter& thread_waiter::current()
+hal::waiter& thread_waiter::current()
 {
   thread_local thread_waiter waiter;
   return waiter;
@@ -42,19 +42,19 @@ void thread_waiter::driver_notify() noexcept
   m_condition.notify_one();
 }
 
-void thread_waiter::driver_block()
+void thread_waiter::driver_wait()
 {
   std::unique_lock hold(m_mutex);
   m_condition.wait(hold, [this]() { return m_notified; });
   m_notified = false;
 }
 
-hal::blocking_waiter::time_point thread_waiter::driver_now()
+hal::waiter::time_point thread_waiter::driver_now()
 {
   return time_point(wait_clock::now().time_since_epoch());
 }
 
-bool thread_waiter::driver_block_until(time_point p_deadline)
+bool thread_waiter::driver_wait_until(time_point p_deadline)
 {
   wait_clock::time_point const deadline(p_deadline.time_since_epoch());
 
