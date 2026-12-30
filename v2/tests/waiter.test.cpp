@@ -117,7 +117,7 @@ int main()
     expect(waiter.block_for(0ms));
   };
 
-  "notifications don't extend a timeout"_test = []() {
+  "notifications don't move a deadline"_test = []() {
     // Setup
     auto& waiter = hal::current_waiter();
     std::atomic<bool> stop = false;
@@ -128,10 +128,10 @@ int main()
       }
     });
     auto const start = std_clock::now();
-    auto limit = waiter.start_timeout(20ms);
+    auto const deadline = waiter.now() + 20ms;
 
     // Exercise
-    while (waiter.block_until(limit) and std_clock::now() - start < 1s) {
+    while (waiter.block_until(deadline) and std_clock::now() - start < 1s) {
       continue;
     }
     auto const waited = std_clock::now() - start;
@@ -142,33 +142,32 @@ int main()
     expect(waited < 1s);
   };
 
-  "a timeout accepts one notification after its time ran out"_test = []() {
+  "a latched notification counts after the deadline"_test = []() {
     // Setup
     auto& waiter = hal::current_waiter();
     waiter.clear();
-    auto limit = waiter.start_timeout(0ms);
+    auto const deadline = waiter.now();
 
     // Exercise
     waiter.notify();
-    auto const first = waiter.block_until(limit);
-    waiter.notify();
-    auto const second = waiter.block_until(limit);
+    auto const first = waiter.block_until(deadline);
+    auto const second = waiter.block_until(deadline);
 
     // Verify
     expect(first);
     expect(not second);
   };
 
-  "waiting for something else counts toward a timeout"_test = []() {
+  "waiting for something else counts toward a deadline"_test = []() {
     // Setup
     auto& waiter = hal::current_waiter();
     waiter.clear();
-    auto limit = waiter.start_timeout(20ms);
+    auto const deadline = waiter.now() + 20ms;
 
     // Exercise
     hal::sleep_for(30ms);
     auto const start = std_clock::now();
-    auto const notified = waiter.block_until(limit);
+    auto const notified = waiter.block_until(deadline);
     auto const waited = std_clock::now() - start;
 
     // Verify

@@ -22,7 +22,7 @@ import :waiter;
 
 namespace hal::mac::inline v2 {
 namespace {
-/// Measures timeouts. Each one keeps the time it ends at.
+/// The clock behind `now()`, shared by the waiters of every thread
 using wait_clock = std::chrono::steady_clock;
 static_assert(std::same_as<wait_clock::duration, hal::time_duration>);
 }  // namespace
@@ -49,33 +49,18 @@ void thread_waiter::driver_block()
   m_notified = false;
 }
 
-hal::u64 thread_waiter::driver_start_timeout(hal::time_duration p_timeout)
+hal::blocking_waiter::time_point thread_waiter::driver_now()
 {
-  // A timeout too long to fit is as good as forever
-  auto const now = wait_clock::now();
-  auto const longest = wait_clock::time_point::max() - now;
-  auto const length =
-    std::clamp(p_timeout, hal::time_duration::zero(), longest);
-  auto const deadline = now + length;
-  return static_cast<hal::u64>(deadline.time_since_epoch().count());
+  return time_point(wait_clock::now().time_since_epoch());
 }
 
-bool thread_waiter::driver_block_until(timeout& p_timeout)
+bool thread_waiter::driver_block_until(time_point p_deadline)
 {
-  auto const deadline = wait_clock::time_point(
-    wait_clock::duration(static_cast<hal::i64>(p_timeout.state)));
+  wait_clock::time_point const deadline(p_deadline.time_since_epoch());
 
   std::unique_lock hold(m_mutex);
-  auto const late = wait_clock::now() >= deadline;
-  auto const notified =
-    m_condition.wait_until(hold, deadline, [this]() { return m_notified; });
-  m_notified = false;
-
-  if (not notified or p_timeout.late) {
-    return false;
-  }
-  p_timeout.late = late;
-  return true;
+  m_condition.wait_until(hold, deadline, [this]() { return m_notified; });
+  return std::exchange(m_notified, false);
 }
 
 void thread_waiter::driver_sleep_for(hal::time_duration p_duration)
