@@ -42,10 +42,10 @@ int main()
 
   "a notification before block is kept"_test = []() {
     // Setup
-    // block() has no time limit, so it gets a thread of its own. If the
+    // wait() has no time limit, so it gets a thread of its own. If the
     // notification is lost, this test fails after a second rather than never
     // ending.
-    std::promise<hal::blocking_waiter*> waiting;
+    std::promise<hal::waiter*> waiting;
     std::promise<bool> notified_again;
     auto second_wait = notified_again.get_future();
     std::jthread const other([&waiting, &notified_again]() {
@@ -54,8 +54,8 @@ int main()
       waiting.set_value(&waiter);
 
       // Exercise
-      waiter.block();
-      notified_again.set_value(waiter.block_for(1ms));
+      waiter.wait();
+      notified_again.set_value(waiter.wait_for(1ms));
     });
     auto* const waiter = waiting.get_future().get();
 
@@ -79,15 +79,15 @@ int main()
     waiter.clear();
 
     // Verify
-    expect(not waiter.block_for(1ms));
+    expect(not waiter.wait_for(1ms));
   };
 
-  "block_for waits for the whole timeout"_test = []() {
+  "wait_for waits for the whole timeout"_test = []() {
     // Setup
     auto const start = std_clock::now();
 
     // Exercise
-    auto const notified = hal::current_waiter().block_for(20ms);
+    auto const notified = hal::current_waiter().wait_for(20ms);
 
     // Verify
     expect(not notified);
@@ -103,7 +103,7 @@ int main()
     });
 
     // Exercise + Verify
-    expect(waiter.block_for(hal::time_duration::max()));
+    expect(waiter.wait_for(hal::time_duration::max()));
   };
 
   "a zero or negative timeout only checks for a notification"_test = []() {
@@ -111,16 +111,74 @@ int main()
     auto& waiter = hal::current_waiter();
 
     // Exercise + Verify
-    expect(not waiter.block_for(0ms));
-    expect(not waiter.block_for(-1ms));
+    expect(not waiter.wait_for(0ms));
+    expect(not waiter.wait_for(-1ms));
     waiter.notify();
-    expect(waiter.block_for(0ms));
+    expect(waiter.wait_for(0ms));
+  };
+
+  "notifications don't move a deadline"_test = []() {
+    // Setup
+    auto& waiter = hal::current_waiter();
+    std::atomic<bool> stop = false;
+    std::jthread const other([&waiter, &stop]() {
+      while (not stop) {
+        waiter.notify();
+        std::this_thread::sleep_for(1ms);
+      }
+    });
+    auto const start = std_clock::now();
+    auto const deadline = waiter.now() + 20ms;
+
+    // Exercise
+    while (waiter.wait_until(deadline) and std_clock::now() - start < 1s) {
+      continue;
+    }
+    auto const waited = std_clock::now() - start;
+    stop = true;
+
+    // Verify
+    expect(waited >= 20ms);
+    expect(waited < 1s);
+  };
+
+  "a latched notification counts after the deadline"_test = []() {
+    // Setup
+    auto& waiter = hal::current_waiter();
+    waiter.clear();
+    auto const deadline = waiter.now();
+
+    // Exercise
+    waiter.notify();
+    auto const first = waiter.wait_until(deadline);
+    auto const second = waiter.wait_until(deadline);
+
+    // Verify
+    expect(first);
+    expect(not second);
+  };
+
+  "waiting for something else counts toward a deadline"_test = []() {
+    // Setup
+    auto& waiter = hal::current_waiter();
+    waiter.clear();
+    auto const deadline = waiter.now() + 20ms;
+
+    // Exercise
+    hal::sleep_for(30ms);
+    auto const start = std_clock::now();
+    auto const notified = waiter.wait_until(deadline);
+    auto const waited = std_clock::now() - start;
+
+    // Verify
+    expect(not notified);
+    expect(waited < 15ms);
   };
 
   "each thread has its own waiter"_test = []() {
     // Setup
     auto const* const mine = &hal::current_waiter();
-    hal::blocking_waiter const* other = nullptr;
+    hal::waiter const* other = nullptr;
 
     // Exercise
     std::jthread([&other]() { other = &hal::current_waiter(); }).join();

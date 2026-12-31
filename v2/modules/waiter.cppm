@@ -28,16 +28,17 @@ namespace hal::mac::inline v2 {
  * A thread's waiter is destroyed when the thread ends, so nothing may still be
  * able to notify it by then.
  */
-class thread_waiter final : public hal::blocking_waiter
+class thread_waiter final : public hal::waiter
 {
 public:
   /// The waiter of the thread that calls this
-  static hal::blocking_waiter& current();
+  static hal::waiter& current();
 
 private:
   void driver_notify() noexcept override;
-  void driver_block() override;
-  bool driver_block_for(hal::time_duration p_timeout) override;
+  void driver_wait() override;
+  time_point driver_now() override;
+  bool driver_wait_until(time_point p_deadline) override;
   void driver_sleep_for(hal::time_duration p_duration) override;
   void driver_clear() noexcept override;
 
