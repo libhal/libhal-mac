@@ -66,9 +66,22 @@ public:
   [[nodiscard]] hal::circular_span<hal::byte const> buffer() const;
   /// How many bytes have been received
   [[nodiscard]] hal::usize count() const;
+  /// Set how long the port must be quiet to count as idle
+  void idle_time(std::chrono::microseconds p_time);
+  /**
+   * @brief Call a callback from the thread when data arrives
+   *
+   * @return false - if there's a callback already, which stays
+   */
+  [[nodiscard]] bool subscribe(hal::serial_receive_callback& p_callback,
+                               hal::serial_event p_events);
+  /// Remove the callback. If it's running, this waits until it returns.
+  void unsubscribe() noexcept;
 
 private:
   void run();
+  /// Call the callback, if there is one and it asked for the event
+  void report(hal::serial_event p_event);
 
   int m_descriptor;
   /// The thread sleeps until a file it watches has data, so only a file can
@@ -78,6 +91,11 @@ private:
   int m_stop_input = -1;
   std::span<hal::byte> m_buffer;
   std::atomic<hal::usize> m_count = 0;
+  std::atomic<std::chrono::microseconds> m_idle_time{};
+  /// Held while the callback runs or changes
+  std::mutex m_callback_mutex;
+  hal::serial_receive_callback* m_callback = nullptr;
+  hal::serial_event m_events = hal::serial_event::idle;
   std::thread m_thread;
 };
 
@@ -138,6 +156,8 @@ private:
  * serial::output_pin reset(port, serial::output_signal::dtr);
  * reset.level(false);
  * ```
+ *
+ * To run a callback when data arrives, construct a `serial::interrupt`.
  */
 export class serial final : public hal::serial
 {
@@ -160,6 +180,7 @@ public:
     cts
   };
 
+  class interrupt;
   class output_pin;
   class input_pin;
 
@@ -285,6 +306,51 @@ private:
   /// How long a write waits for the port to take more data. driver_configure()
   /// sets it.
   std::chrono::microseconds m_write_limit{};
+};
+
+/**
+ * @brief Runs a callback when a serial port receives data
+ *
+ * Supports both events:
+ *
+ * - `idle`: nothing has arrived for as long as two bytes take at the baud rate.
+ *   A USB-to-serial adapter passes data on in groups, so this can be reported
+ *   in the middle of a long message.
+ * - `high_water`: the receive buffer has filled to its middle or to its end.
+ *
+ * The callback runs on the port's own thread, at the same time as the rest of
+ * the program. It isn't like an interrupt on a microcontroller, which pauses
+ * the program. Share data with it through `std::atomic` or `hal::notifier`.
+ *
+ * Destroying the subscription waits for a callback that's running, so what the
+ * callback uses can be destroyed right after.
+ *
+ * A port has one subscriber at a time, even with several `interrupt` objects.
+ *
+ * ```cpp
+ * hal::mac::serial::interrupt port_interrupt(port);
+ * auto const subscription = port_interrupt.on_receive(
+ *   my_callback, hal::serial_event::idle | hal::serial_event::high_water);
+ * ```
+ */
+class serial::interrupt final : public hal::serial_interrupt
+{
+public:
+  /// @param p_port - the port whose received data to report. It must outlive
+  /// this object.
+  explicit interrupt(hal::ref<serial> p_port [[clang::lifetimebound]]);
+  interrupt(interrupt const&) = delete;
+  interrupt& operator=(interrupt const&) = delete;
+  interrupt(interrupt&&) = delete;
+  interrupt& operator=(interrupt&&) = delete;
+  ~interrupt() = default;
+
+private:
+  void driver_on_receive(hal::serial_receive_callback& p_callback,
+                         hal::serial_event p_events) override;
+  void driver_clear_receive() noexcept override;
+
+  hal::ref<serial> m_port;
 };
 
 /**

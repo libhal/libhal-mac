@@ -114,6 +114,36 @@ bool wait_for_count(hal::serial& p_port, hal::usize p_count)
   return p_port.receive_count() == p_count;
 }
 
+/// Counts the events that a port reports
+struct event_counter final : hal::serial_receive_callback
+{
+  std::atomic<int> idle = 0;
+  std::atomic<int> high_water = 0;
+
+  void callback(hal::serial_event p_events) noexcept override
+  {
+    if (p_events & hal::serial_event::idle) {
+      idle++;
+    }
+    if (p_events & hal::serial_event::high_water) {
+      high_water++;
+    }
+  }
+};
+
+/// Wait up to a second for a counter to reach p_count
+bool wait_for(std::atomic<int> const& p_counter, int p_count)
+{
+  auto const deadline = std::chrono::steady_clock::now() + 1s;
+  while (p_counter < p_count) {
+    if (std::chrono::steady_clock::now() > deadline) {
+      return false;
+    }
+    std::this_thread::sleep_for(1ms);
+  }
+  return true;
+}
+
 /// Every byte value, in order
 std::vector<hal::byte> every_byte()
 {
@@ -290,6 +320,113 @@ int main()
     expect(throws<hal::operation_not_supported>([&]() { port.rts(true); }));
     expect(throws<hal::operation_not_supported>(
       [&]() { static_cast<void>(port.cts()); }));
+  };
+
+  "a callback runs after data has arrived"_test = []() {
+    // Setup
+    fake_device const device;
+    std::array<hal::byte, 512> buffer{};
+    hal::mac::serial port(device.path(), buffer);
+    hal::mac::serial::interrupt interrupt(port);
+    event_counter events;
+    auto const subscription =
+      interrupt.on_receive(events, hal::serial_event::idle);
+
+    // Exercise + Verify
+    std::array<hal::byte, 3> const data{ 'a', 'b', 'c' };
+    device.send(data);
+    expect(wait_for(events.idle, 1));
+    expect(that % data.size() == port.receive_count());
+
+    // Nothing more arrives, so nothing more is reported
+    std::this_thread::sleep_for(20ms);
+    expect(that % 1 == events.idle.load());
+    expect(that % 0 == events.high_water.load());
+
+    device.send(data);
+    expect(wait_for(events.idle, 2));
+  };
+
+  "a callback runs when half of the buffer has filled"_test = []() {
+    // Setup
+    fake_device const device;
+    std::array<hal::byte, 100> buffer{};
+    hal::mac::serial port(device.path(), buffer);
+    hal::mac::serial::interrupt interrupt(port);
+    event_counter events;
+    auto const subscription =
+      interrupt.on_receive(events, hal::serial_event::high_water);
+    std::array<hal::byte, 49> const almost_half{};
+    std::array<hal::byte, 1> const one{};
+
+    // Exercise + Verify
+    device.send(almost_half);
+    expect(wait_for_count(port, 49));
+    std::this_thread::sleep_for(5ms);
+    expect(that % 0 == events.high_water.load());
+    device.send(one);
+    expect(wait_for(events.high_water, 1));
+    // The end of the buffer
+    device.send(almost_half);
+    device.send(one);
+    expect(wait_for(events.high_water, 2));
+    expect(that % 0 == events.idle.load());
+  };
+
+  "a port has one subscriber at a time"_test = []() {
+    // Setup
+    fake_device const device;
+    std::array<hal::byte, 16> buffer{};
+    hal::mac::serial port(device.path(), buffer);
+    hal::mac::serial::interrupt first(port);
+    hal::mac::serial::interrupt second(port);
+    event_counter events;
+    auto subscription = first.on_receive(events, hal::serial_event::idle);
+
+    // Exercise + Verify
+    expect(throws<hal::subscription_busy>([&]() {
+      std::ignore = second.on_receive(events, hal::serial_event::idle);
+    }));
+    subscription.reset();
+    expect(nothrow([&]() {
+      std::ignore = second.on_receive(events, hal::serial_event::idle);
+    }));
+    std::array<hal::byte, 1> const data{ 'a' };
+    device.send(data);
+    expect(wait_for_count(port, 1));
+    std::this_thread::sleep_for(20ms);
+    expect(that % 0 == events.idle.load());
+  };
+
+  "unsubscribing waits for a callback that's running"_test = []() {
+    // Setup
+    struct slow_callback final : hal::serial_receive_callback
+    {
+      std::atomic<int> started = 0;
+      std::atomic<bool> finished = false;
+
+      void callback(hal::serial_event) noexcept override
+      {
+        started++;
+        std::this_thread::sleep_for(50ms);
+        finished = true;
+      }
+    };
+    fake_device const device;
+    std::array<hal::byte, 16> buffer{};
+    hal::mac::serial port(device.path(), buffer);
+    hal::mac::serial::interrupt interrupt(port);
+    slow_callback slow;
+    auto subscription = interrupt.on_receive(slow, hal::serial_event::idle);
+    std::array<hal::byte, 1> const data{ 'a' };
+    device.send(data);
+    expect(wait_for(slow.started, 1));
+
+    // Exercise
+    subscription.reset();
+
+    // Verify
+    expect(slow.finished.load());
   };
 
   "a pin on a port without signals throws"_test = []() {
